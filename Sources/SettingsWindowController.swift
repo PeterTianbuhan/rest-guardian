@@ -54,12 +54,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         windDownField = numberField(settings.windDownSeconds)
         idleRecoverField = numberField(settings.idleAutoRecoverMinutes)
 
-        let deferCheck = NSButton(checkboxWithTitle: "Smart defer during calls & fullscreen media", target: nil, action: nil)
+        let deferCheck = NSButton(checkboxWithTitle: "Wait out calls and fullscreen videos", target: nil, action: nil)
         deferCheck.font = NSFont.systemFont(ofSize: 12.5, weight: .regular)
         deferCheck.state = settings.smartDeferEnabled ? .on : .off
         smartDeferCheckbox = deferCheck
 
-        let soundCheck = NSButton(checkboxWithTitle: "Subtle sound cues on wind-down & rest unlock", target: nil, action: nil)
+        let soundCheck = NSButton(checkboxWithTitle: "A soft sound when rest begins and when it unlocks", target: nil, action: nil)
         soundCheck.font = NSFont.systemFont(ofSize: 12.5, weight: .regular)
         soundCheck.state = settings.subtleSoundEnabled ? .on : .off
         soundCheckbox = soundCheck
@@ -82,8 +82,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             row("Focus session", field: workField!, unit: "min"),
             row("Minimum rest", field: restField!, unit: "min"),
             row("Continuous cap", field: maxWorkField!, unit: "min"),
-            row("Soft wind-down", field: windDownField!, unit: "sec"),
-            row("Idle auto-recover after", field: idleRecoverField!, unit: "min"),
+            row("Wind-down", field: windDownField!, unit: "sec"),
+            row("Count time away after", field: idleRecoverField!, unit: "min"),
             deferCheck,
             soundCheck,
             buttonRow

@@ -27,7 +27,7 @@ final class MenuBarController: NSObject {
 
         popover.behavior = .transient
         popover.animates = true
-        popover.contentSize = NSSize(width: 284, height: 248)
+        popover.contentSize = NSSize(width: 284, height: 246)
         popover.contentViewController = contentController
 
         contentController.onAddOneMinute = { [weak self] in
@@ -68,49 +68,33 @@ final class MenuBarController: NSObject {
     private func updateStatusButton(snapshot: GuardianSnapshot) {
         guard let button = statusItem.button else { return }
 
-        let symbolName: String
+        let glyph: StatusGlyph.Kind
         let text: String
-        var tintColor: NSColor? = nil
+        var tint: NSColor? = nil
 
         switch snapshot.mode {
         case .work:
-            if snapshot.isIdleRecovering {
-                symbolName = "sparkles"
-                text = " \(formatClock(snapshot.remainingSeconds))"
-                tintColor = NSColor.systemTeal
-            } else if snapshot.isApproachingRest {
-                symbolName = "sun.haze.fill"
-                text = " \(formatClock(snapshot.remainingSeconds))"
-                tintColor = NSColor.systemOrange
-            } else {
-                symbolName = "circle.inset.filled"
-                text = " \(formatClock(snapshot.remainingSeconds))"
-            }
-        case .windingDown:
-            symbolName = "sunset.fill"
-            text = " \(snapshot.windDownRemainingSeconds)s"
-            tintColor = NSColor.systemOrange
-        case .rest:
-            symbolName = "leaf.fill"
-            text = " \(formatClock(snapshot.restElapsedSeconds))"
-            tintColor = NSColor.systemGreen
-        case .pause:
-            symbolName = "pause.circle.fill"
+            let session = CGFloat(max(1, snapshot.sessionSeconds))
+            glyph = .ring(remaining: CGFloat(snapshot.remainingSeconds) / session)
             text = " \(formatClock(snapshot.remainingSeconds))"
-            tintColor = NSColor.systemYellow
+            if snapshot.isApproachingRest { tint = Dusk.ember }
+        case .windingDown:
+            glyph = .ring(remaining: 0)
+            text = " \(snapshot.windDownRemainingSeconds)s"
+            tint = Dusk.ember
+        case .rest:
+            glyph = .moon
+            text = " \(formatClock(snapshot.restElapsedSeconds))"
+        case .pause:
+            glyph = .pause
+            text = " \(formatClock(snapshot.remainingSeconds))"
         case .deferred:
-            symbolName = "mic.fill"
-            text = " Defer"
-            tintColor = NSColor.systemPurple
+            glyph = .waiting
+            text = " Later"
         }
 
-        if let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "Rest Guardian") {
-            let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .medium)
-            let configured = image.withSymbolConfiguration(config) ?? image
-            configured.isTemplate = (tintColor == nil)
-            button.image = configured
-        }
-        button.contentTintColor = tintColor
+        button.image = StatusGlyph.image(glyph, tint: tint)
+        button.contentTintColor = tint
         button.title = text
     }
 
@@ -140,7 +124,7 @@ final class MenuBarController: NSObject {
     }
 }
 
-private final class MenuPopoverViewController: NSViewController {
+final class MenuPopoverViewController: NSViewController {
     var onAddOneMinute: (() -> Void)?
     var onTogglePause: (() -> Void)?
     var onRestNow: (() -> Void)?
@@ -148,8 +132,7 @@ private final class MenuPopoverViewController: NSViewController {
     var onOpenSettings: (() -> Void)?
     var onQuit: (() -> Void)?
 
-    private let statusDot = NSView()
-    private let statusTitleLabel = NSTextField(labelWithString: "FOCUS")
+    private let statusTitleLabel = NSTextField(labelWithString: "Focus")
     private let contextBadgeLabel = NSTextField(labelWithString: "")
     private let timerLabel = NSTextField(labelWithString: "25:00")
     private let sublineLabel = NSTextField(labelWithString: "Continuous cap 00:00 / 50:00")
@@ -157,54 +140,44 @@ private final class MenuPopoverViewController: NSViewController {
     private let progressFill = NSView()
     private var progressFillWidthConstraint: NSLayoutConstraint?
 
-    private let addOneButton = NSButton(title: "+1m", target: nil, action: nil)
-    private let pauseButton = NSButton(title: "Pause", target: nil, action: nil)
-    private let restButton = NSButton(title: "Rest", target: nil, action: nil)
+    private lazy var addOneButton = QuietButton("+1 min", tone: .adaptive, height: 30, target: self, action: #selector(handleAddOne))
+    private lazy var pauseButton = QuietButton("Pause", tone: .adaptive, height: 30, target: self, action: #selector(handlePause))
+    private lazy var restButton = QuietButton("Rest now", tone: .adaptive, height: 30, target: self, action: #selector(handleRest))
     private let smartDeferSwitch = NSSwitch()
 
     private var latestSnapshot: GuardianSnapshot?
     private var latestSmartDefer = true
 
     override func loadView() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 284, height: 248))
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 284, height: 246))
         self.view = root
 
-        statusDot.wantsLayer = true
-        statusDot.layer?.cornerRadius = 3.5
-        statusDot.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            statusDot.widthAnchor.constraint(equalToConstant: 7),
-            statusDot.heightAnchor.constraint(equalToConstant: 7)
-        ])
-
-        statusTitleLabel.font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
+        statusTitleLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
         statusTitleLabel.textColor = .secondaryLabelColor
 
-        contextBadgeLabel.font = NSFont.systemFont(ofSize: 10.5, weight: .medium)
+        contextBadgeLabel.font = NSFont.systemFont(ofSize: 12, weight: .regular)
         contextBadgeLabel.textColor = .tertiaryLabelColor
         contextBadgeLabel.alignment = .right
         contextBadgeLabel.lineBreakMode = .byTruncatingTail
 
-        let headerRow = NSStackView(views: [statusDot, statusTitleLabel, flexibleSpacer(), contextBadgeLabel])
+        let headerRow = NSStackView(views: [statusTitleLabel, flexibleSpacer(), contextBadgeLabel])
         headerRow.orientation = .horizontal
         headerRow.alignment = .centerY
         headerRow.spacing = 6
 
-        timerLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 34, weight: .semibold)
+        timerLabel.font = Dusk.digits(44, .light)
         timerLabel.textColor = .labelColor
 
-        sublineLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        sublineLabel.font = Dusk.digits(12, .regular)
         sublineLabel.textColor = .secondaryLabelColor
 
         progressTrack.wantsLayer = true
-        progressTrack.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.35).cgColor
-        progressTrack.layer?.cornerRadius = 2
+        progressTrack.layer?.cornerRadius = 1
         progressTrack.translatesAutoresizingMaskIntoConstraints = false
-        progressTrack.heightAnchor.constraint(equalToConstant: 4).isActive = true
+        progressTrack.heightAnchor.constraint(equalToConstant: 2).isActive = true
 
         progressFill.wantsLayer = true
-        progressFill.layer?.backgroundColor = NSColor.labelColor.cgColor
-        progressFill.layer?.cornerRadius = 2
+        progressFill.layer?.cornerRadius = 1
         progressFill.translatesAutoresizingMaskIntoConstraints = false
         progressTrack.addSubview(progressFill)
 
@@ -217,10 +190,6 @@ private final class MenuPopoverViewController: NSViewController {
             widthConstraint
         ])
 
-        configureActionButton(addOneButton, action: #selector(handleAddOne))
-        configureActionButton(pauseButton, action: #selector(handlePause))
-        configureActionButton(restButton, action: #selector(handleRest))
-
         let actionRow = NSStackView(views: [addOneButton, pauseButton, restButton])
         actionRow.orientation = .horizontal
         actionRow.distribution = .fillEqually
@@ -229,8 +198,8 @@ private final class MenuPopoverViewController: NSViewController {
         let divider = NSBox()
         divider.boxType = .separator
 
-        let deferLabel = NSTextField(labelWithString: "Smart defer (calls & media)")
-        deferLabel.font = NSFont.systemFont(ofSize: 12, weight: .regular)
+        let deferLabel = NSTextField(labelWithString: "Wait out calls and videos")
+        deferLabel.font = NSFont.systemFont(ofSize: 12.5, weight: .regular)
         deferLabel.textColor = .labelColor
 
         smartDeferSwitch.controlSize = .mini
@@ -241,7 +210,7 @@ private final class MenuPopoverViewController: NSViewController {
         deferRow.orientation = .horizontal
         deferRow.alignment = .centerY
 
-        let settingsBtn = subtleLinkButton("Settings...", action: #selector(handleSettings))
+        let settingsBtn = subtleLinkButton("Settings…", action: #selector(handleSettings))
         let quitBtn = subtleLinkButton("Quit", action: #selector(handleQuit))
         let footerRow = NSStackView(views: [settingsBtn, flexibleSpacer(), quitBtn])
         footerRow.orientation = .horizontal
@@ -261,16 +230,18 @@ private final class MenuPopoverViewController: NSViewController {
         mainStack.alignment = .leading
         mainStack.spacing = 10
         mainStack.translatesAutoresizingMaskIntoConstraints = false
-        mainStack.setCustomSpacing(4, after: timerLabel)
-        mainStack.setCustomSpacing(12, after: progressTrack)
-        mainStack.setCustomSpacing(10, after: actionRow)
+        mainStack.setCustomSpacing(2, after: headerRow)
+        mainStack.setCustomSpacing(0, after: timerLabel)
+        mainStack.setCustomSpacing(12, after: sublineLabel)
+        mainStack.setCustomSpacing(16, after: progressTrack)
+        mainStack.setCustomSpacing(14, after: actionRow)
 
         root.addSubview(mainStack)
         NSLayoutConstraint.activate([
             mainStack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
             mainStack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
-            mainStack.topAnchor.constraint(equalTo: root.topAnchor, constant: 14),
-            mainStack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -14),
+            mainStack.topAnchor.constraint(equalTo: root.topAnchor, constant: 16),
+            mainStack.bottomAnchor.constraint(lessThanOrEqualTo: root.bottomAnchor, constant: -12),
             headerRow.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             progressTrack.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             actionRow.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
@@ -294,49 +265,48 @@ private final class MenuPopoverViewController: NSViewController {
     private func apply(snapshot: GuardianSnapshot, smartDeferEnabled: Bool) {
         smartDeferSwitch.state = smartDeferEnabled ? .on : .off
 
-        let dotColor: NSColor
+        var warm = false
         switch snapshot.mode {
         case .work:
-            statusTitleLabel.stringValue = snapshot.isIdleRecovering ? "AUTO RECOVERING" : "FOCUS"
-            dotColor = snapshot.isIdleRecovering ? .systemTeal : (snapshot.isApproachingRest ? .systemOrange : .systemBlue)
+            warm = snapshot.isApproachingRest
+            statusTitleLabel.stringValue = snapshot.isIdleRecovering ? "Away" : "Focus"
             timerLabel.stringValue = formatClock(snapshot.remainingSeconds)
-            let capMinutes = snapshot.maxWorkSeconds / 60
-            let usedMinutes = snapshot.continuousWorkSeconds / 60
-            sublineLabel.stringValue = "Continuous \(usedMinutes)m / \(capMinutes)m cap"
+            sublineLabel.stringValue = "\(snapshot.continuousWorkSeconds / 60) of \(snapshot.maxWorkSeconds / 60) min since your last rest"
             contextBadgeLabel.stringValue = snapshot.isIdleRecovering
-                ? "+\(snapshot.idleRecoveredSessionSeconds / 60)m recovered"
-                : (snapshot.isApproachingRest ? "Wrapping up soon" : "")
+                ? "\(snapshot.idleRecoveredSessionSeconds / 60) min recovered"
+                : (warm ? "Rest soon" : "")
         case .windingDown:
-            statusTitleLabel.stringValue = "WINDING DOWN"
-            dotColor = .systemOrange
+            warm = true
+            statusTitleLabel.stringValue = "Winding down"
             timerLabel.stringValue = "\(snapshot.windDownRemainingSeconds)s"
-            sublineLabel.stringValue = "Pause typing 3s to rest immediately"
-            contextBadgeLabel.stringValue = "Soft landing"
+            sublineLabel.stringValue = "Finish your thought"
+            contextBadgeLabel.stringValue = ""
         case .rest:
-            statusTitleLabel.stringValue = "RESTING"
-            dotColor = .systemGreen
+            statusTitleLabel.stringValue = "Resting"
             timerLabel.stringValue = formatClock(snapshot.restElapsedSeconds)
             let remainingLock = max(0, snapshot.minimumRestSeconds - snapshot.restElapsedSeconds)
             sublineLabel.stringValue = remainingLock == 0
-                ? "Minimum rest complete — return anytime"
+                ? "Come back whenever you like"
                 : "Unlocks in \(formatClock(remainingLock))"
             contextBadgeLabel.stringValue = ""
         case .pause:
-            statusTitleLabel.stringValue = "PAUSED"
-            dotColor = .systemYellow
+            statusTitleLabel.stringValue = "Paused"
             timerLabel.stringValue = formatClock(snapshot.remainingSeconds)
-            sublineLabel.stringValue = "Recovering 5m per 1m paused (+\(snapshot.pauseRecoveredSeconds / 60)m)"
+            sublineLabel.stringValue = "\(snapshot.pauseRecoveredSeconds / 60) min of focus back so far"
             contextBadgeLabel.stringValue = ""
         case .deferred:
-            statusTitleLabel.stringValue = "DEFERRED"
-            dotColor = .systemPurple
+            statusTitleLabel.stringValue = "Rest can wait"
             timerLabel.stringValue = "00:00"
-            sublineLabel.stringValue = "Waiting for session to end"
-            contextBadgeLabel.stringValue = snapshot.deferralReason ?? "Busy"
+            sublineLabel.stringValue = "Starts when you're free"
+            contextBadgeLabel.stringValue = snapshot.deferralReason ?? ""
         }
 
-        statusDot.layer?.backgroundColor = dotColor.cgColor
-        progressFill.layer?.backgroundColor = dotColor.cgColor
+        // Layer colours do not follow the system appearance on their own; resolve them here.
+        view.effectiveAppearance.performAsCurrentDrawingAppearance {
+            progressTrack.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.10).cgColor
+            progressFill.layer?.backgroundColor = (warm ? Dusk.ember : NSColor.labelColor.withAlphaComponent(0.85)).cgColor
+        }
+        statusTitleLabel.textColor = warm ? Dusk.ember : .secondaryLabelColor
 
         let progressRatio: CGFloat
         if snapshot.mode == .rest {
@@ -357,20 +327,8 @@ private final class MenuPopoverViewController: NSViewController {
         restButton.isEnabled = snapshot.mode != .rest
     }
 
-    private func configureActionButton(_ button: NSButton, action: Selector) {
-        button.bezelStyle = .rounded
-        button.controlSize = .regular
-        button.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        button.target = self
-        button.action = action
-    }
-
     private func subtleLinkButton(_ title: String, action: Selector) -> NSButton {
-        let button = NSButton(title: title, target: self, action: action)
-        button.isBordered = false
-        button.font = NSFont.systemFont(ofSize: 11.5, weight: .medium)
-        button.contentTintColor = .secondaryLabelColor
-        return button
+        QuietButton(title, tone: .plain, height: 20, target: self, action: action)
     }
 
     private func flexibleSpacer() -> NSView {

@@ -99,6 +99,10 @@ struct GuardianConfig {
     let idleAutoRecoverThresholdSeconds: Int
     let smartDeferEnabled: Bool
     let subtleSoundEnabled: Bool
+    /// How long before rest the warm light starts to come in.
+    let approachLeadSeconds: Int
+    /// `--demo`: the whole arc in about a minute, nothing written to disk.
+    let demo: Bool
     let logURL: URL
     let settingsURL: URL
 
@@ -120,20 +124,23 @@ struct GuardianConfig {
         return GuardianConfig(
             settings: stored,
             logURL: defaultLogURL(),
-            settingsURL: settingsURL
+            settingsURL: settingsURL,
+            demo: CommandLine.arguments.contains("--demo")
         )
     }
 
-    init(settings: GuardianStoredSettings, logURL: URL, settingsURL: URL) {
+    init(settings: GuardianStoredSettings, logURL: URL, settingsURL: URL, demo: Bool = false) {
         let normalized = settings.normalized
         self.settings = normalized
         self.workMinutes = normalized.workMinutes
         self.restMinutes = normalized.restMinutes
         self.maxWorkMinutes = normalized.maxWorkMinutes
-        self.workSeconds = normalized.workMinutes * 60
-        self.restSeconds = normalized.restMinutes * 60
+        self.workSeconds = demo ? 40 : normalized.workMinutes * 60
+        self.restSeconds = demo ? 20 : normalized.restMinutes * 60
         self.maxWorkSeconds = normalized.maxWorkMinutes * 60
-        self.windDownSeconds = normalized.windDownSeconds
+        self.windDownSeconds = demo ? 12 : normalized.windDownSeconds
+        self.approachLeadSeconds = demo ? 30 : 120
+        self.demo = demo
         self.idleAutoRecoverThresholdSeconds = normalized.idleAutoRecoverMinutes * 60
         self.smartDeferEnabled = normalized.smartDeferEnabled
         self.subtleSoundEnabled = normalized.subtleSoundEnabled
@@ -211,6 +218,8 @@ struct GuardianSnapshot {
     let isIdleRecovering: Bool
     let idleRecoveredSessionSeconds: Int
     let isApproachingRest: Bool
+    /// Length of the current focus session including minutes added by hand.
+    let sessionSeconds: Int
 }
 
 enum GuardianCopy {

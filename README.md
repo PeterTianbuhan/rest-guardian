@@ -4,13 +4,20 @@
 
 Most timers nag you to keep working. Rest Guardian flips the frame: your focus countdown reminds you to spend your screen time deliberately, and once rest begins, it counts **up** — unlocking `Back to work` after 5 minutes without ever rushing you back.
 
-## What's New in v0.2 (Experience Overhaul)
+## How it feels
 
-- **Menu-Bar-First Interface** — Lives quietly in your macOS menu bar with a compact Linear-style popover (`+1m`, `Pause`, `Rest`, `Smart Defer`), eliminating floating window clutter.
-- **Graceful Wind-Down (No Hard Cuts)** — In the final 2 minutes, a subtle warm screen-edge glow cues you to wrap up. At `00:00`, a 15-second soft-landing veil fades in and transitions automatically once you stop typing for 3 seconds.
-- **Automatic Idle Recovery** — Stepping away from your Mac for 2+ minutes automatically triggers the 5× focus recovery (1 min away restores 5 min of focus budget, up to the 50-minute cap) with a gentle welcome-back toast. Does not trigger while watching fullscreen media or in an active call.
-- **Smart Deferral** — Detects active microphone usage (calls/meetings via CoreAudio, zero permissions required) and fullscreen media/presentations, silently deferring rest until you're done.
-- **Multi-Screen Breathing Rest Space** — Frosted glass overlay across all connected displays with a slow breathing halo, calm micro-prompts, and a 10-second accidental-tap undo for manual breaks.
+Rest Guardian never interrupts you with an alert. It lets evening arrive on your screen instead.
+
+- **Two minutes before rest** — warm, low light seeps in from the bottom edge of the screen. No border, no blinking, nothing to click.
+- **At `00:00`** — night comes down from the top over 15 seconds while a small capsule under the menu bar says *Finish your thought*. It never takes the keyboard, and it moves on as soon as you stop typing for 3 seconds. `+1 min` and `Rest now` are right there.
+- **Rest** — the screen settles into a dark, softened version of itself with the last glow on the horizon. The clock counts **up**. `Back to work` appears after the minimum rest and never asks you to leave.
+
+Around that:
+
+- **Menu bar first** — one ring that empties as the session runs out, and a small popover (`+1 min`, `Pause`, `Rest now`).
+- **Time away counts** — stepping away for 2+ minutes recovers focus time at 5×, up to the 50-minute cap.
+- **Calls and videos are left alone** — rest waits while the microphone is in use or a video or presentation is fullscreen. No permissions needed.
+- **Every screen rests** — the takeover covers all connected displays.
 
 ## Build & Run (macOS 13+)
 
@@ -21,10 +28,16 @@ zsh build.sh
 zsh run.sh
 ```
 
-Or test with a fast cycle:
+See the whole arc in about a minute (nothing is saved or logged):
 
 ```zsh
-zsh run.sh --work-minutes 1 --rest-minutes 5 --wind-down-seconds 10
+zsh run.sh --demo
+```
+
+Render every stage to PNG without putting anything on screen:
+
+```zsh
+"build/Rest Guardian.app/Contents/MacOS/RestGuardian" --render-previews /tmp/rest-guardian-previews
 ```
 
 ## Architecture
@@ -35,8 +48,10 @@ Sources/
 ├── Models.swift                 # State types, backward-compatible settings & copy
 ├── SystemSensors.swift          # HID idle tracking, keystroke pause & CoreAudio deferral
 ├── GuardianEngine.swift         # Reverse Pomodoro state machine & recovery math
-├── MenuBarController.swift      # Status bar item & popover control center
-├── OverlayControllers.swift     # Edge glow, soft wind-down, multi-screen rest & toast
+├── Theme.swift                  # The three colours, the capsule button, the menu bar ring
+├── MenuBarController.swift      # Status bar item & popover
+├── OverlayControllers.swift     # The takeover: light, wind-down capsule, rest screen, toast
+├── Previews.swift               # Offscreen stills of every stage
 └── SettingsWindowController.swift
 ```
 

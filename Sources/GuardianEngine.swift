@@ -3,7 +3,8 @@ import Foundation
 
 final class RestGuardianAppDelegate: NSObject, NSApplicationDelegate {
     private static let recoveryMultiplier = 5
-    private static let edgeGlowLeadSeconds = 120
+    /// A line on the rest screen stays long enough to be read once and then left alone.
+    private static let restPromptHoldSeconds = 45
     private static let windDownKeystrokeIdleFastLaneSeconds: TimeInterval = 3.0
 
     private var config = GuardianConfig.fromArguments()
@@ -44,7 +45,7 @@ final class RestGuardianAppDelegate: NSObject, NSApplicationDelegate {
     private var timer: Timer?
 
     private var menuBar: MenuBarController!
-    private let edgeGlow = EdgeGlowController()
+    private let dusk = DuskController()
     private let windDown = WindDownController()
     private let restOverlay = RestOverlayController()
     private let toast = ToastController()
@@ -122,9 +123,8 @@ final class RestGuardianAppDelegate: NSObject, NSApplicationDelegate {
         if config.smartDeferEnabled, let busyReason = SystemSensors.activeDeferralReason() {
             mode = .deferred
             deferralReason = busyReason
-            edgeGlow.setVisible(false)
             windDown.hide()
-            toast.show("Rest deferred — \(busyReason)")
+            toast.show("Rest can wait · \(busyReason)")
             startTicker()
             refreshUI()
             log("rest_deferred", details: ["reason": busyReason])
@@ -134,13 +134,8 @@ final class RestGuardianAppDelegate: NSObject, NSApplicationDelegate {
         mode = .windingDown
         deferralReason = nil
         windDownRemainingSeconds = config.windDownSeconds
-        edgeGlow.setVisible(true)
         playSubtleSound("Tink")
-        windDown.show(
-            remainingSeconds: windDownRemainingSeconds,
-            totalSeconds: config.windDownSeconds,
-            canExtend: workExtensionHeadroom >= 60
-        )
+        windDown.show(remainingSeconds: windDownRemainingSeconds, canExtend: workExtensionHeadroom >= 60)
         startTicker()
         refreshUI()
         log("wind_down_started", details: ["reason": reason, "seconds": "\(config.windDownSeconds)"])
@@ -163,7 +158,6 @@ final class RestGuardianAppDelegate: NSObject, NSApplicationDelegate {
             manualRestUndoSeconds = 0
         }
 
-        edgeGlow.setVisible(false)
         windDown.hide()
         deferralReason = nil
         isIdleRecovering = false
@@ -192,7 +186,6 @@ final class RestGuardianAppDelegate: NSObject, NSApplicationDelegate {
         }
         guard mode == .work else { return }
 
-        edgeGlow.setVisible(false)
         windDown.hide()
         isIdleRecovering = false
         idleRecoveredSessionSeconds = 0
@@ -245,7 +238,7 @@ final class RestGuardianAppDelegate: NSObject, NSApplicationDelegate {
     private func addOneMinuteWork() {
         guard mode == .work || mode == .windingDown else { return }
         guard workExtensionHeadroom >= 60 else {
-            toast.show("Extension limit reached — time to rest.")
+            toast.show("No more extra minutes this round")
             return
         }
 
@@ -275,7 +268,7 @@ final class RestGuardianAppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             NSLog("Failed to save settings: \(error.localizedDescription)")
         }
-        config = GuardianConfig(settings: updated, logURL: config.logURL, settingsURL: config.settingsURL)
+        config = GuardianConfig(settings: updated, logURL: config.logURL, settingsURL: config.settingsURL, demo: config.demo)
         refreshUI()
         log("settings_saved")
 
@@ -316,7 +309,6 @@ final class RestGuardianAppDelegate: NSObject, NSApplicationDelegate {
             if !isIdleRecovering {
                 isIdleRecovering = true
                 idleRecoveredSessionSeconds = 0
-                edgeGlow.setVisible(false)
                 log("idle_auto_recovery_started")
             }
             let recovered = applyRecoveryStep()
@@ -328,15 +320,13 @@ final class RestGuardianAppDelegate: NSObject, NSApplicationDelegate {
             isIdleRecovering = false
             idleRecoveredSessionSeconds = 0
             if recoveredMinutes >= 1 {
-                toast.show("Welcome back · +\(recoveredMinutes)m recovered while away")
+                toast.show("Welcome back · \(recoveredMinutes) min of focus recovered")
                 log("idle_auto_recovery_finished", details: ["recoveredMinutes": "\(recoveredMinutes)"])
             }
         }
 
         continuousWorkSeconds = min(config.maxWorkSeconds, continuousWorkSeconds + 1)
         remainingSeconds = max(0, remainingSeconds - 1)
-
-        edgeGlow.setVisible(isApproachingRest)
         refreshUI()
 
         if continuousWorkSeconds >= config.maxWorkSeconds {
@@ -348,11 +338,7 @@ final class RestGuardianAppDelegate: NSObject, NSApplicationDelegate {
 
     private func tickWindDown() {
         windDownRemainingSeconds = max(0, windDownRemainingSeconds - 1)
-        windDown.update(
-            remainingSeconds: windDownRemainingSeconds,
-            totalSeconds: config.windDownSeconds,
-            canExtend: workExtensionHeadroom >= 60
-        )
+        windDown.update(remainingSeconds: windDownRemainingSeconds, canExtend: workExtensionHeadroom >= 60)
         refreshUI()
 
         let elapsedWindDown = config.windDownSeconds - windDownRemainingSeconds
@@ -370,7 +356,7 @@ final class RestGuardianAppDelegate: NSObject, NSApplicationDelegate {
                 savedBeforeManualRest = nil
             }
         }
-        if restElapsedSeconds > 0 && restElapsedSeconds % 12 == 0 {
+        if restElapsedSeconds > 0 && restElapsedSeconds % Self.restPromptHoldSeconds == 0 {
             restPromptIndex = (restPromptIndex + 1) % GuardianCopy.restPrompts.count
         }
         if !restUnlockedSoundPlayed && restElapsedSeconds >= config.restSeconds {
@@ -423,7 +409,7 @@ final class RestGuardianAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var isApproachingRest: Bool {
-        mode == .work && !isIdleRecovering && remainingSeconds > 0 && remainingSeconds <= Self.edgeGlowLeadSeconds
+        mode == .work && !isIdleRecovering && remainingSeconds > 0 && remainingSeconds <= config.approachLeadSeconds
     }
 
     private var currentRestPrompt: String {
@@ -445,12 +431,39 @@ final class RestGuardianAppDelegate: NSObject, NSApplicationDelegate {
             deferralReason: deferralReason,
             isIdleRecovering: isIdleRecovering,
             idleRecoveredSessionSeconds: idleRecoveredSessionSeconds,
-            isApproachingRest: isApproachingRest
+            isApproachingRest: isApproachingRest,
+            sessionSeconds: currentWorkBaseSeconds + manualWorkExtensionSeconds
         )
     }
 
     private func refreshUI() {
         menuBar.update(snapshot: makeSnapshot(), smartDeferEnabled: config.smartDeferEnabled)
+        refreshDusk()
+    }
+
+    /// Where the takeover stands, 0 (nothing) to 1 (about to rest). See `DuskLook`.
+    private var duskLevel: CGFloat {
+        switch mode {
+        case .work:
+            guard isApproachingRest else { return 0 }
+            let lead = CGFloat(max(1, config.approachLeadSeconds))
+            return DuskLook.approachShare * (1 - CGFloat(remainingSeconds) / lead)
+        case .windingDown:
+            let total = CGFloat(max(1, config.windDownSeconds))
+            let progress = 1 - CGFloat(windDownRemainingSeconds) / total
+            return DuskLook.approachShare + (1 - DuskLook.approachShare) * progress
+        case .rest, .pause, .deferred:
+            return 0
+        }
+    }
+
+    private func refreshDusk() {
+        if mode == .rest || mode == .pause {
+            // The rest screen fades in above the light; take the light away once it is covered.
+            dusk.retire(after: 1.0)
+        } else {
+            dusk.setLevel(duskLevel)
+        }
     }
 
     private func playSubtleSound(_ name: String) {
@@ -462,6 +475,7 @@ final class RestGuardianAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func log(_ event: String, details: [String: String] = [:]) {
+        guard !config.demo else { return }
         let entry = GuardianLogEvent(
             timestamp: dateFormatter.string(from: Date()),
             event: event,
