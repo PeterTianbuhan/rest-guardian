@@ -14,7 +14,7 @@ Rest Guardian never interrupts you with an alert. It lets evening arrive on your
 
 Around that:
 
-- **Menu bar first** — one ring that empties as the session runs out, and a small popover (`+1 min`, `Pause`, `Rest now`).
+- **Menu bar first** — one ring that empties as the session runs out, and a popover with just the time left and three buttons (`+1 min`, `Pause`, `Rest now`).
 - **Time away counts** — stepping away for 2+ minutes recovers focus time at 5×, up to the 50-minute cap.
 - **Calls and videos are left alone** — rest waits while the microphone is in use or a video or presentation is fullscreen. No permissions needed.
 - **Every screen rests** — the takeover covers all connected displays.

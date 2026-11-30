@@ -5,7 +5,6 @@ final class MenuBarController: NSObject {
     var onAddOneMinute: (() -> Void)?
     var onTogglePause: (() -> Void)?
     var onRestNow: (() -> Void)?
-    var onToggleSmartDefer: ((Bool) -> Void)?
     var onOpenSettings: (() -> Void)?
     var onQuit: (() -> Void)?
 
@@ -27,7 +26,7 @@ final class MenuBarController: NSObject {
 
         popover.behavior = .transient
         popover.animates = true
-        popover.contentSize = NSSize(width: 284, height: 246)
+        popover.contentSize = MenuPopoverViewController.size
         popover.contentViewController = contentController
 
         contentController.onAddOneMinute = { [weak self] in
@@ -41,9 +40,6 @@ final class MenuBarController: NSObject {
             self?.closePopover()
             self?.onRestNow?()
         }
-        contentController.onToggleSmartDefer = { [weak self] enabled in
-            self?.onToggleSmartDefer?(enabled)
-        }
         contentController.onOpenSettings = { [weak self] in
             self?.closePopover()
             self?.onOpenSettings?()
@@ -53,9 +49,9 @@ final class MenuBarController: NSObject {
         }
     }
 
-    func update(snapshot: GuardianSnapshot, smartDeferEnabled: Bool) {
+    func update(snapshot: GuardianSnapshot) {
         updateStatusButton(snapshot: snapshot)
-        contentController.update(snapshot: snapshot, smartDeferEnabled: smartDeferEnabled)
+        contentController.update(snapshot: snapshot)
     }
 
     func closePopover() {
@@ -124,202 +120,105 @@ final class MenuBarController: NSObject {
     }
 }
 
+/// What you open the menu for: how long is left, and the three things you can do about it.
+/// Everything you set once lives behind the gear.
 final class MenuPopoverViewController: NSViewController {
+    static let size = NSSize(width: 268, height: 148)
+
     var onAddOneMinute: (() -> Void)?
     var onTogglePause: (() -> Void)?
     var onRestNow: (() -> Void)?
-    var onToggleSmartDefer: ((Bool) -> Void)?
     var onOpenSettings: (() -> Void)?
     var onQuit: (() -> Void)?
 
-    private let statusTitleLabel = NSTextField(labelWithString: "Focus")
-    private let contextBadgeLabel = NSTextField(labelWithString: "")
     private let timerLabel = NSTextField(labelWithString: "25:00")
-    private let sublineLabel = NSTextField(labelWithString: "Continuous cap 00:00 / 50:00")
-    private let progressTrack = NSView()
-    private let progressFill = NSView()
-    private var progressFillWidthConstraint: NSLayoutConstraint?
+    private let captionLabel = NSTextField(labelWithString: "until rest")
+    private let gearButton = NSButton()
 
     private lazy var addOneButton = QuietButton("+1 min", tone: .adaptive, height: 30, target: self, action: #selector(handleAddOne))
     private lazy var pauseButton = QuietButton("Pause", tone: .adaptive, height: 30, target: self, action: #selector(handlePause))
     private lazy var restButton = QuietButton("Rest now", tone: .adaptive, height: 30, target: self, action: #selector(handleRest))
-    private let smartDeferSwitch = NSSwitch()
 
     private var latestSnapshot: GuardianSnapshot?
-    private var latestSmartDefer = true
 
     override func loadView() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 284, height: 246))
+        let root = NSView(frame: NSRect(origin: .zero, size: Self.size))
         self.view = root
 
-        statusTitleLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        statusTitleLabel.textColor = .secondaryLabelColor
-
-        contextBadgeLabel.font = NSFont.systemFont(ofSize: 12, weight: .regular)
-        contextBadgeLabel.textColor = .tertiaryLabelColor
-        contextBadgeLabel.alignment = .right
-        contextBadgeLabel.lineBreakMode = .byTruncatingTail
-
-        let headerRow = NSStackView(views: [statusTitleLabel, flexibleSpacer(), contextBadgeLabel])
-        headerRow.orientation = .horizontal
-        headerRow.alignment = .centerY
-        headerRow.spacing = 6
-
-        timerLabel.font = Dusk.digits(44, .light)
+        timerLabel.font = Dusk.digits(46, .light)
         timerLabel.textColor = .labelColor
 
-        sublineLabel.font = Dusk.digits(12, .regular)
-        sublineLabel.textColor = .secondaryLabelColor
+        captionLabel.font = Dusk.digits(12.5, .regular)
+        captionLabel.textColor = .secondaryLabelColor
 
-        progressTrack.wantsLayer = true
-        progressTrack.layer?.cornerRadius = 1
-        progressTrack.translatesAutoresizingMaskIntoConstraints = false
-        progressTrack.heightAnchor.constraint(equalToConstant: 2).isActive = true
-
-        progressFill.wantsLayer = true
-        progressFill.layer?.cornerRadius = 1
-        progressFill.translatesAutoresizingMaskIntoConstraints = false
-        progressTrack.addSubview(progressFill)
-
-        let widthConstraint = progressFill.widthAnchor.constraint(equalToConstant: 0)
-        progressFillWidthConstraint = widthConstraint
-        NSLayoutConstraint.activate([
-            progressFill.leadingAnchor.constraint(equalTo: progressTrack.leadingAnchor),
-            progressFill.topAnchor.constraint(equalTo: progressTrack.topAnchor),
-            progressFill.bottomAnchor.constraint(equalTo: progressTrack.bottomAnchor),
-            widthConstraint
-        ])
+        if let gear = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "Settings") {
+            gearButton.image = gear.withSymbolConfiguration(.init(pointSize: 13, weight: .regular)) ?? gear
+        }
+        gearButton.isBordered = false
+        gearButton.contentTintColor = .tertiaryLabelColor
+        gearButton.target = self
+        gearButton.action = #selector(handleGear)
 
         let actionRow = NSStackView(views: [addOneButton, pauseButton, restButton])
         actionRow.orientation = .horizontal
         actionRow.distribution = .fillEqually
         actionRow.spacing = 6
 
-        let divider = NSBox()
-        divider.boxType = .separator
+        for subview in [timerLabel, captionLabel, gearButton, actionRow] as [NSView] {
+            subview.translatesAutoresizingMaskIntoConstraints = false
+            root.addSubview(subview)
+        }
 
-        let deferLabel = NSTextField(labelWithString: "Wait out calls and videos")
-        deferLabel.font = NSFont.systemFont(ofSize: 12.5, weight: .regular)
-        deferLabel.textColor = .labelColor
-
-        smartDeferSwitch.controlSize = .mini
-        smartDeferSwitch.target = self
-        smartDeferSwitch.action = #selector(handleSmartDeferToggle)
-
-        let deferRow = NSStackView(views: [deferLabel, flexibleSpacer(), smartDeferSwitch])
-        deferRow.orientation = .horizontal
-        deferRow.alignment = .centerY
-
-        let settingsBtn = subtleLinkButton("Settings…", action: #selector(handleSettings))
-        let quitBtn = subtleLinkButton("Quit", action: #selector(handleQuit))
-        let footerRow = NSStackView(views: [settingsBtn, flexibleSpacer(), quitBtn])
-        footerRow.orientation = .horizontal
-        footerRow.alignment = .centerY
-
-        let mainStack = NSStackView(views: [
-            headerRow,
-            timerLabel,
-            sublineLabel,
-            progressTrack,
-            actionRow,
-            divider,
-            deferRow,
-            footerRow
-        ])
-        mainStack.orientation = .vertical
-        mainStack.alignment = .leading
-        mainStack.spacing = 10
-        mainStack.translatesAutoresizingMaskIntoConstraints = false
-        mainStack.setCustomSpacing(2, after: headerRow)
-        mainStack.setCustomSpacing(0, after: timerLabel)
-        mainStack.setCustomSpacing(12, after: sublineLabel)
-        mainStack.setCustomSpacing(16, after: progressTrack)
-        mainStack.setCustomSpacing(14, after: actionRow)
-
-        root.addSubview(mainStack)
         NSLayoutConstraint.activate([
-            mainStack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
-            mainStack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
-            mainStack.topAnchor.constraint(equalTo: root.topAnchor, constant: 16),
-            mainStack.bottomAnchor.constraint(lessThanOrEqualTo: root.bottomAnchor, constant: -12),
-            headerRow.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
-            progressTrack.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
-            actionRow.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
-            divider.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
-            deferRow.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
-            footerRow.widthAnchor.constraint(equalTo: mainStack.widthAnchor)
+            timerLabel.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
+            timerLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
+
+            captionLabel.topAnchor.constraint(equalTo: timerLabel.bottomAnchor, constant: -3),
+            captionLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 19),
+
+            gearButton.topAnchor.constraint(equalTo: root.topAnchor, constant: 14),
+            gearButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
+
+            actionRow.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
+            actionRow.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
+            actionRow.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16)
         ])
 
         if let snapshot = latestSnapshot {
-            apply(snapshot: snapshot, smartDeferEnabled: latestSmartDefer)
+            apply(snapshot: snapshot)
         }
     }
 
-    func update(snapshot: GuardianSnapshot, smartDeferEnabled: Bool) {
+    func update(snapshot: GuardianSnapshot) {
         latestSnapshot = snapshot
-        latestSmartDefer = smartDeferEnabled
         guard isViewLoaded else { return }
-        apply(snapshot: snapshot, smartDeferEnabled: smartDeferEnabled)
+        apply(snapshot: snapshot)
     }
 
-    private func apply(snapshot: GuardianSnapshot, smartDeferEnabled: Bool) {
-        smartDeferSwitch.state = smartDeferEnabled ? .on : .off
-
+    private func apply(snapshot: GuardianSnapshot) {
         var warm = false
         switch snapshot.mode {
         case .work:
             warm = snapshot.isApproachingRest
-            statusTitleLabel.stringValue = snapshot.isIdleRecovering ? "Away" : "Focus"
             timerLabel.stringValue = formatClock(snapshot.remainingSeconds)
-            sublineLabel.stringValue = "\(snapshot.continuousWorkSeconds / 60) of \(snapshot.maxWorkSeconds / 60) min since your last rest"
-            contextBadgeLabel.stringValue = snapshot.isIdleRecovering
-                ? "\(snapshot.idleRecoveredSessionSeconds / 60) min recovered"
-                : (warm ? "Rest soon" : "")
+            captionLabel.stringValue = snapshot.isIdleRecovering
+                ? "away · \(snapshot.idleRecoveredSessionSeconds / 60) min recovered"
+                : "until rest"
         case .windingDown:
             warm = true
-            statusTitleLabel.stringValue = "Winding down"
             timerLabel.stringValue = "\(snapshot.windDownRemainingSeconds)s"
-            sublineLabel.stringValue = "Finish your thought"
-            contextBadgeLabel.stringValue = ""
+            captionLabel.stringValue = "finish your thought"
         case .rest:
-            statusTitleLabel.stringValue = "Resting"
             timerLabel.stringValue = formatClock(snapshot.restElapsedSeconds)
-            let remainingLock = max(0, snapshot.minimumRestSeconds - snapshot.restElapsedSeconds)
-            sublineLabel.stringValue = remainingLock == 0
-                ? "Come back whenever you like"
-                : "Unlocks in \(formatClock(remainingLock))"
-            contextBadgeLabel.stringValue = ""
+            captionLabel.stringValue = "resting"
         case .pause:
-            statusTitleLabel.stringValue = "Paused"
             timerLabel.stringValue = formatClock(snapshot.remainingSeconds)
-            sublineLabel.stringValue = "\(snapshot.pauseRecoveredSeconds / 60) min of focus back so far"
-            contextBadgeLabel.stringValue = ""
+            captionLabel.stringValue = "paused"
         case .deferred:
-            statusTitleLabel.stringValue = "Rest can wait"
             timerLabel.stringValue = "00:00"
-            sublineLabel.stringValue = "Starts when you're free"
-            contextBadgeLabel.stringValue = snapshot.deferralReason ?? ""
+            captionLabel.stringValue = "rest waits · \((snapshot.deferralReason ?? "busy").lowercased())"
         }
-
-        // Layer colours do not follow the system appearance on their own; resolve them here.
-        view.effectiveAppearance.performAsCurrentDrawingAppearance {
-            progressTrack.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.10).cgColor
-            progressFill.layer?.backgroundColor = (warm ? Dusk.ember : NSColor.labelColor.withAlphaComponent(0.85)).cgColor
-        }
-        statusTitleLabel.textColor = warm ? Dusk.ember : .secondaryLabelColor
-
-        let progressRatio: CGFloat
-        if snapshot.mode == .rest {
-            progressRatio = snapshot.minimumRestSeconds > 0
-                ? min(1, CGFloat(snapshot.restElapsedSeconds) / CGFloat(snapshot.minimumRestSeconds))
-                : 1
-        } else {
-            progressRatio = snapshot.maxWorkSeconds > 0
-                ? min(1, CGFloat(snapshot.continuousWorkSeconds) / CGFloat(snapshot.maxWorkSeconds))
-                : 0
-        }
-        let trackWidth: CGFloat = 252
-        progressFillWidthConstraint?.constant = trackWidth * progressRatio
+        captionLabel.textColor = warm ? Dusk.ember : .secondaryLabelColor
 
         addOneButton.isEnabled = (snapshot.mode == .work || snapshot.mode == .windingDown) && snapshot.workExtensionHeadroomSeconds >= 60
         pauseButton.title = snapshot.mode == .pause ? "Resume" : "Pause"
@@ -327,20 +226,20 @@ final class MenuPopoverViewController: NSViewController {
         restButton.isEnabled = snapshot.mode != .rest
     }
 
-    private func subtleLinkButton(_ title: String, action: Selector) -> NSButton {
-        QuietButton(title, tone: .plain, height: 20, target: self, action: action)
-    }
-
-    private func flexibleSpacer() -> NSView {
-        let view = NSView()
-        view.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        return view
+    @objc private func handleGear() {
+        let menu = NSMenu()
+        let settings = NSMenuItem(title: "Settings…", action: #selector(handleSettings), keyEquivalent: ",")
+        settings.target = self
+        let quit = NSMenuItem(title: "Quit Rest Guardian", action: #selector(handleQuit), keyEquivalent: "q")
+        quit.target = self
+        menu.addItem(settings)
+        menu.addItem(quit)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: gearButton.bounds.maxY + 6), in: gearButton)
     }
 
     @objc private func handleAddOne() { onAddOneMinute?() }
     @objc private func handlePause() { onTogglePause?() }
     @objc private func handleRest() { onRestNow?() }
-    @objc private func handleSmartDeferToggle() { onToggleSmartDefer?(smartDeferSwitch.state == .on) }
     @objc private func handleSettings() { onOpenSettings?() }
     @objc private func handleQuit() { onQuit?() }
 }

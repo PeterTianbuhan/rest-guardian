@@ -115,9 +115,9 @@ enum Previews {
             (snapshot(.work, remaining: 92, approaching: true), false),
             (snapshot(.work, remaining: 828), true),
             (snapshot(.work, remaining: 92, approaching: true), true),
-            (snapshot(.rest, remaining: 0), true)
+            (snapshot(.windingDown, remaining: 0, approaching: false), true)
         ]
-        let cell = NSSize(width: 284, height: 246)
+        let cell = MenuPopoverViewController.size
         let size = NSSize(width: (cell.width + 24) * CGFloat(states.count) + 24, height: cell.height + 48)
         return draw(size: size, scale: 2) { context in
             context.setFillColor(NSColor(white: 0.5, alpha: 1).cgColor)
@@ -133,7 +133,7 @@ enum Previews {
                 let controller = MenuPopoverViewController()
                 let view = controller.view
                 view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-                controller.update(snapshot: state.0, smartDeferEnabled: true)
+                controller.update(snapshot: state.0)
                 paint(view, at: origin, in: context, appearance: dark ? .darkAqua : .aqua)
             }
         }

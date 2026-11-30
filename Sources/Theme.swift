@@ -93,8 +93,6 @@ final class QuietButton: NSButton {
         case onInk
         /// Follows the system appearance (menu bar popover).
         case adaptive
-        /// Words only, for the things you rarely need.
-        case plain
     }
 
     private let tone: Tone
@@ -111,9 +109,7 @@ final class QuietButton: NSButton {
         self.action = action
         isBordered = false
         setButtonType(.momentaryChange)
-        font = tone == .plain
-            ? NSFont.systemFont(ofSize: 12, weight: .regular)
-            : NSFont.systemFont(ofSize: height >= 36 ? 14 : 12.5, weight: .medium)
+        font = NSFont.systemFont(ofSize: height >= 36 ? 14 : 12.5, weight: .medium)
         focusRingType = .none
         translatesAutoresizingMaskIntoConstraints = false
         setContentHuggingPriority(.required, for: .vertical)
@@ -135,7 +131,7 @@ final class QuietButton: NSButton {
 
     override var intrinsicContentSize: NSSize {
         let textWidth = ceil((title as NSString).size(withAttributes: titleAttributes).width)
-        return NSSize(width: textWidth + (tone == .plain ? 0 : height * 0.9), height: height)
+        return NSSize(width: textWidth + height * 0.9, height: height)
     }
 
     override func updateTrackingAreas() {
@@ -153,9 +149,7 @@ final class QuietButton: NSButton {
         let base: NSColor = (tone == .onInk) ? Dusk.cream : NSColor.labelColor
         let fillAlpha: CGFloat
         let textAlpha: CGFloat
-        if tone == .plain {
-            fillAlpha = 0; textAlpha = isHighlighted ? 1 : (hovering ? 0.85 : 0.5)
-        } else if !isEnabled {
+        if !isEnabled {
             fillAlpha = 0.04; textAlpha = 0.28
         } else if isHighlighted {
             fillAlpha = 0.26; textAlpha = 1

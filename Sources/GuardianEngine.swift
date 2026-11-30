@@ -58,7 +58,6 @@ final class RestGuardianAppDelegate: NSObject, NSApplicationDelegate {
         menuBar.onAddOneMinute = { [weak self] in self?.addOneMinuteWork() }
         menuBar.onTogglePause = { [weak self] in self?.togglePause() }
         menuBar.onRestNow = { [weak self] in self?.startRestNow() }
-        menuBar.onToggleSmartDefer = { [weak self] enabled in self?.setSmartDefer(enabled) }
         menuBar.onOpenSettings = { [weak self] in
             guard let self else { return }
             self.settingsController.show(settings: self.config.settings)
@@ -256,12 +255,6 @@ final class RestGuardianAppDelegate: NSObject, NSApplicationDelegate {
         log("work_extended_1m", details: ["remainingSeconds": "\(remainingSeconds)"])
     }
 
-    private func setSmartDefer(_ enabled: Bool) {
-        var updated = config.settings
-        updated.smartDeferEnabled = enabled
-        applySavedSettings(updated)
-    }
-
     private func applySavedSettings(_ updated: GuardianStoredSettings) {
         do {
             try GuardianConfig.saveSettings(updated, to: config.settingsURL)
@@ -437,7 +430,7 @@ final class RestGuardianAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func refreshUI() {
-        menuBar.update(snapshot: makeSnapshot(), smartDeferEnabled: config.smartDeferEnabled)
+        menuBar.update(snapshot: makeSnapshot())
         refreshDusk()
     }
 
