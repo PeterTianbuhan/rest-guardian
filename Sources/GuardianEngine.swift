@@ -31,7 +31,14 @@ final class RestGuardianAppDelegate: NSObject, NSApplicationDelegate {
     private var deferralReason: String?
 
     private var manualRestUndoSeconds = 0
-    private var savedBeforeManualRest: (remaining: Int, continuous: Int, base: Int, extensionUsed: Int)?
+    private var savedBeforeManualRest: (
+        previousMode: GuardianMode,
+        remaining: Int,
+        continuous: Int,
+        base: Int,
+        extensionUsed: Int,
+        pendingReason: String
+    )?
 
     private var extensionNoteIndex = 0
     private var timer: Timer?
@@ -78,9 +85,10 @@ final class RestGuardianAppDelegate: NSObject, NSApplicationDelegate {
         log("app_started")
     }
 
-    // MARK: - State Transitions
-
     private func startWork(seconds: Int, reason: String) {
+        windDown.hide()
+        restOverlay.hide()
+
         let allowed = max(0, config.maxWorkSeconds - continuousWorkSeconds)
         guard allowed > 0 else {
             beginWindDownOrDefer(reason: "max_work_reached")
@@ -88,13 +96,16 @@ final class RestGuardianAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let actual = min(seconds, allowed)
+        guard actual > 0 else {
+            beginWindDownOrDefer(reason: "work_timer_finished")
+            return
+        }
+
         if reason != "manual_rest_undo" {
             currentWorkBaseSeconds = actual
             manualWorkExtensionSeconds = 0
         }
 
-        windDown.hide()
-        restOverlay.hide()
         deferralReason = nil
         isIdleRecovering = false
         idleRecoveredSessionSeconds = 0
@@ -106,6 +117,7 @@ final class RestGuardianAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func beginWindDownOrDefer(reason: String) {
+        restOverlay.hide()
         pendingRestReason = reason
         if config.smartDeferEnabled, let busyReason = SystemSensors.activeDeferralReason() {
             mode = .deferred
@@ -137,7 +149,14 @@ final class RestGuardianAppDelegate: NSObject, NSApplicationDelegate {
     private func enterRest(reason: String) {
         let isManual = (reason == "manual")
         if isManual {
-            savedBeforeManualRest = (remainingSeconds, continuousWorkSeconds, currentWorkBaseSeconds, manualWorkExtensionSeconds)
+            savedBeforeManualRest = (
+                previousMode: mode,
+                remaining: remainingSeconds,
+                continuous: continuousWorkSeconds,
+                base: currentWorkBaseSeconds,
+                extensionUsed: manualWorkExtensionSeconds,
+                pendingReason: pendingRestReason
+            )
             manualRestUndoSeconds = 10
         } else {
             savedBeforeManualRest = nil
@@ -211,7 +230,15 @@ final class RestGuardianAppDelegate: NSObject, NSApplicationDelegate {
         manualWorkExtensionSeconds = saved.extensionUsed
         savedBeforeManualRest = nil
         manualRestUndoSeconds = 0
-        log("manual_rest_undone")
+        restOverlay.hide()
+        log("manual_rest_undone", details: ["previousMode": saved.previousMode.rawValue])
+
+        if saved.previousMode == .deferred || saved.previousMode == .windingDown {
+            remainingSeconds = saved.remaining
+            beginWindDownOrDefer(reason: saved.pendingReason)
+            return
+        }
+
         startWork(seconds: saved.remaining, reason: "manual_rest_undo")
     }
 
@@ -257,8 +284,6 @@ final class RestGuardianAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    // MARK: - Ticker
-
     private func startTicker() {
         timer?.invalidate()
         timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
@@ -284,9 +309,10 @@ final class RestGuardianAppDelegate: NSObject, NSApplicationDelegate {
 
     private func tickWork() {
         let idleSeconds = SystemSensors.hidIdleSeconds()
+        let isEngagedAtScreen = SystemSensors.activeDeferralReason() != nil
 
-        // Automatic idle recovery: stepping away for >= threshold recovers 5s per idle second.
-        if idleSeconds >= TimeInterval(config.idleAutoRecoverThresholdSeconds) {
+        // Do not treat watching fullscreen media or being in a call as stepping away from the screen.
+        if !isEngagedAtScreen && idleSeconds >= TimeInterval(config.idleAutoRecoverThresholdSeconds) {
             if !isIdleRecovering {
                 isIdleRecovering = true
                 idleRecoveredSessionSeconds = 0
@@ -329,7 +355,6 @@ final class RestGuardianAppDelegate: NSObject, NSApplicationDelegate {
         )
         refreshUI()
 
-        // Fast-lane: once user stops typing for 3s (and at least 3s elapsed), enter rest smoothly.
         let elapsedWindDown = config.windDownSeconds - windDownRemainingSeconds
         let keystrokeIdle = SystemSensors.secondsSinceLastKeystroke()
         if windDownRemainingSeconds == 0 || (elapsedWindDown >= 3 && keystrokeIdle >= Self.windDownKeystrokeIdleFastLaneSeconds) {
@@ -377,8 +402,6 @@ final class RestGuardianAppDelegate: NSObject, NSApplicationDelegate {
             beginWindDownOrDefer(reason: pendingRestReason)
         }
     }
-
-    // MARK: - Helpers
 
     private func applyRecoveryStep() -> Int {
         let headroom = max(0, config.maxWorkSeconds - remainingSeconds)
